@@ -309,3 +309,24 @@ def test_key_file_symlink_is_refused(tmp_path, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     assert ac._key_from_file("anthropic") is None
+
+
+def test_orphan_reservation_becomes_spent_after_20_minutes(guard, monkeypatch):
+    est = sg.estimate_request(httpx.Request("POST", ANTHROPIC, json=_body()))
+    sg.reserve(est)  # a process that dies before settling
+    assert Decimal(sg.snapshot()["reserved_usd"]) > 0
+    real_time = sg.time.time
+    monkeypatch.setattr(sg.time, "time", lambda: real_time() + sg.STALE_RESERVATION_S + 5)
+    snap = sg.snapshot()
+    assert Decimal(snap["reserved_usd"]) == 0 and Decimal(snap["spent_usd"]) > 0
+
+
+def test_invalid_user_cap_fails_closed_and_200_without_usage_charges_worst_case(guard, monkeypatch):
+    monkeypatch.setenv(sg.ENV_USER_CAP, "abc")
+    assert sg.configured_user_cap() == 0
+    with pytest.raises(sg.AISpendCapExceeded):
+        _post(_ok())
+    monkeypatch.delenv(sg.ENV_USER_CAP)
+    r = _post(lambda req: httpx.Response(200, json={"content": [{"type": "text", "text": "x"}]}))  # no usage block
+    assert r.status_code == 200
+    assert Decimal(sg.snapshot()["spent_usd"]) > Decimal("0.01")  # unreadable usage -> worst case stays charged
