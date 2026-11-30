@@ -19,6 +19,8 @@ import time
 import uuid
 from typing import Any
 
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Response, UploadFile, status
 
 logger = logging.getLogger(__name__)
@@ -36,6 +38,7 @@ from app.core.i18n import get_locale, t
 from app.core.validation.messages import translate
 from app.dependencies import (
     CurrentUserId,
+    CurrentUserPayload,
     RequirePermission,
     SessionDep,
     check_ai_rate_limit,
@@ -235,13 +238,20 @@ async def update_ai_settings(
     dependencies=[Depends(RequirePermission("ai.settings.read"))],
 )
 @router.get("/spend", include_in_schema=False, dependencies=[Depends(RequirePermission("ai.settings.read"))])
-async def get_ai_spend() -> dict[str, Any]:
-    """Status of the hard spend cap (``enabled: false`` when no cap is configured)."""
+async def get_ai_spend(payload: CurrentUserPayload) -> dict[str, Any]:
+    """Status of the hard spend cap (``enabled: false`` when no cap is configured).
+
+    Admins get the full ledger view (totals, per-account prefixes, recent calls). Every other role only learns
+    whether the pilot budget is still available - no amounts, no other accounts' activity.
+    """
     import asyncio
 
     from app.core.ai.spend_guard import snapshot
 
-    return await asyncio.to_thread(snapshot)
+    snap = await asyncio.to_thread(snapshot)
+    if str(payload.get("role", "")).lower() == "admin" or not snap.get("enabled"):
+        return snap
+    return {"enabled": True, "available": Decimal(snap["remaining_usd"]) > 0}
 
 
 # ── Test API key ──────────────────────────────────────────────────────────────
@@ -298,12 +308,22 @@ async def test_ai_connection(
     else:
         raw = getattr(settings, f"{provider}_api_key", None) if settings else None
         if not raw:
-            return {
-                "success": False,
-                "message": f"No API key configured for {provider}. Please save your key first.",
-                "latency_ms": None,
-            }
-        api_key = decrypt_secret(raw) or ""
+            # No key of the user's own: use the workspace key (server-wide key file / env), if any. It is
+            # counted against the pilot's spend caps like every other call and never returned to the client.
+            from app.core.ai.spend_guard import bind_user
+            from app.modules.ai.ai_client import _key_from_env_and_config
+
+            workspace = _key_from_env_and_config(provider)
+            if not workspace:
+                return {
+                    "success": False,
+                    "message": f"No API key configured for {provider}. Please save your key first.",
+                    "latency_ms": None,
+                }
+            bind_user(uid)
+            api_key = workspace[1]
+        else:
+            api_key = decrypt_secret(raw) or ""
     if raw and not api_key:
         return {
             "success": False,
