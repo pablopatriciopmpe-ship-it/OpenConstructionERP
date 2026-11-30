@@ -1,0 +1,3 @@
+source_ref=preview/evolux-brasil-fe
+source_sha=e78199fbe7ee3a8b574b30eb81024146250b3f45
+backend=https://erp-teste.evolux-erp.workers.dev
