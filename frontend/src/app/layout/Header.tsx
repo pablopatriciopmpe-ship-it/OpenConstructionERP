@@ -643,6 +643,8 @@ export function Header({ title, onMenuClick }: HeaderProps) {
             width, because it is the way back to a feature that stopped. */}
         {SHOW_HEADER_EXTRAS && <ProcessesButton />}
         <NotificationBell />
+        {/* Evolux: sempre visível (não depende de SHOW_HEADER_EXTRAS) - é o canal de feedback dos clientes do piloto. */}
+        <FeedbackButton />
         {SHOW_HEADER_EXTRAS && !bar.news && <HeaderNewsButton />}
         {/* Building a module is something you do from wherever you noticed the
             platform was missing one, so it lives here rather than in the
@@ -1112,6 +1114,25 @@ export function BugReportMenu() {
  *  was previously six separate header buttons (GitHub, Docs, Report
  *  Issue, More, Feedback, Email Issues). One discoverable menu reads
  *  cleaner than six visually competing buttons. */
+/** Botão "Enviar feedback": abre o formulário interno (grava em /api/v1/feedback; nada vai ao fornecedor). */
+export function FeedbackButton() {
+  const { t } = useTranslation();
+  const label = t('feedback.title', { defaultValue: 'Send feedback' });
+  return (
+    <button
+      type="button"
+      onClick={() => openFeedbackDialog('general')}
+      data-testid="header-feedback-button"
+      aria-label={label}
+      title={label}
+      className="flex h-8 items-center gap-1.5 rounded-lg px-2 text-content-tertiary hover:bg-surface-secondary hover:text-content-secondary transition-colors"
+    >
+      <MessageSquarePlus size={16} strokeWidth={1.75} />
+      <span className="hidden lg:inline text-xs font-medium">{label}</span>
+    </button>
+  );
+}
+
 function HelpMenu() {
   const { t } = useTranslation();
   const addToast = useToastStore((s) => s.addToast);

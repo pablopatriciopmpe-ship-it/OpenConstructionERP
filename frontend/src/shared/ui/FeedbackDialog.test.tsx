@@ -12,6 +12,7 @@ vi.mock('@/shared/lib/api', async (importOriginal) => {
 
 import { FeedbackDialog } from './FeedbackDialog';
 import { OPEN_FEEDBACK_EVENT, openFeedbackDialog } from '@/shared/lib/feedbackDialog';
+import { FeedbackButton } from '@/app/layout/Header';
 
 function renderDialog(initialCategory?: 'bug' | 'idea' | 'general') {
   return render(
@@ -54,5 +55,20 @@ describe('FeedbackDialog interno', () => {
     openFeedbackDialog();
     window.removeEventListener(OPEN_FEEDBACK_EVENT, handler);
     expect(seen).toEqual(['idea', 'general']);
+  });
+});
+
+describe('Botão Enviar feedback do cabeçalho', () => {
+  it('é visível sem depender de flags e abre o diálogo interno (evento), sem abrir link externo', () => {
+    const seen: string[] = [];
+    const handler = (e: Event) => seen.push((e as CustomEvent<string>).detail);
+    window.addEventListener(OPEN_FEEDBACK_EVENT, handler);
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    render(<FeedbackButton />);
+    fireEvent.click(screen.getByTestId('header-feedback-button'));
+    window.removeEventListener(OPEN_FEEDBACK_EVENT, handler);
+    expect(seen).toEqual(['general']);
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
   });
 });
