@@ -2005,6 +2005,11 @@ def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings)
 
+    # Evolux pilot: hard USD cap on paid AI providers (no-op unless OE_AI_SPEND_CAP_USD is set).
+    from app.core.ai.spend_guard import install_spend_guard
+
+    install_spend_guard()
+
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,

@@ -227,6 +227,23 @@ async def update_ai_settings(
     return await service.update_ai_settings(user_id, data)
 
 
+@router.get(
+    "/spend/",
+    summary="AI spend cap status",
+    description="Cap, spent, reserved and remaining US$ for paid AI calls "
+    "(Evolux pilot). Counters only - no prompts, keys or user data.",
+    dependencies=[Depends(RequirePermission("ai.settings.read"))],
+)
+@router.get("/spend", include_in_schema=False, dependencies=[Depends(RequirePermission("ai.settings.read"))])
+async def get_ai_spend() -> dict[str, Any]:
+    """Status of the hard spend cap (``enabled: false`` when no cap is configured)."""
+    import asyncio
+
+    from app.core.ai.spend_guard import snapshot
+
+    return await asyncio.to_thread(snapshot)
+
+
 # ── Test API key ──────────────────────────────────────────────────────────────
 
 
