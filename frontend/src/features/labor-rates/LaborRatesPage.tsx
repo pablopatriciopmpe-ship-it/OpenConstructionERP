@@ -38,6 +38,7 @@ import { fmtList, fmtPercent } from '@/shared/lib/formatters';
 import { PageHeader } from '@/shared/ui/PageHeader';
 import { projectsApi } from '@/features/projects/api';
 import { useActiveProjectId } from '@/shared/hooks/useActiveProjectId';
+import { fixLikelyCountryCode, isValidCurrencyCode, sanitizeCurrencyInput } from './currencyCode';
 
 /** Debounce any value so the live compute does not fire on every keystroke. */
 function useDebounced<T>(value: T, delay: number): T {
@@ -86,6 +87,8 @@ export function LaborRatesPage() {
 
   const [baseWage, setBaseWage] = useState('30');
   const [currency, setCurrency] = useState('');
+  // Moeda fora do ISO 4217 (ex.: "BRA") não é enviada nem salva; o campo avisa e os botões de salvar ficam bloqueados.
+  const currencyOk = isValidCurrencyCode(currency);
   useEffect(() => {
     if (!currency && projectCurrency) setCurrency(projectCurrency);
   }, [currency, projectCurrency]);
@@ -106,8 +109,8 @@ export function LaborRatesPage() {
 
   // ── Live build-up (authoritative, from the backend) ───────────────────────
   const request = useMemo(
-    () => buildComputeRequest({ base_wage: baseWage, currency, onCosts, crew }),
-    [baseWage, currency, onCosts, crew],
+    () => buildComputeRequest({ base_wage: baseWage, currency: currencyOk ? currency : '', onCosts, crew }),
+    [baseWage, currency, currencyOk, onCosts, crew],
   );
   const debouncedRequest = useDebounced(request, 300);
   const computeQuery = useQuery({
@@ -578,10 +581,17 @@ export function LaborRatesPage() {
                   className={inputClass}
                   maxLength={3}
                   value={currency}
-                  onChange={(e) => setCurrency(e.target.value.toUpperCase())}
+                  onChange={(e) => setCurrency(sanitizeCurrencyInput(e.target.value))}
+                  onBlur={() => setCurrency((c) => fixLikelyCountryCode(c))}
+                  aria-invalid={!currencyOk}
                   placeholder={t('laborRates.currency_placeholder', { defaultValue: 'BRL' })}
                   aria-label={t('laborRates.currency', { defaultValue: 'Currency' })}
                 />
+                {!currencyOk && (
+                  <span className="text-xs text-semantic-error" role="alert" data-testid="currency-invalid">
+                    {t('laborRates.currency_invalid', { defaultValue: 'Código de moeda inválido. Use BRL.' })}
+                  </span>
+                )}
               </label>
             </div>
           </div>
@@ -881,6 +891,7 @@ export function LaborRatesPage() {
                       icon={<Save size={14} />}
                       loading={updateMutation.isPending}
                       disabled={
+                        !currencyOk ||
                         !canSaveTemplate({
                           templateName,
                           baseWage,
@@ -897,6 +908,7 @@ export function LaborRatesPage() {
                       icon={<FilePlus size={14} />}
                       loading={saveMutation.isPending}
                       disabled={
+                        !currencyOk ||
                         !canSaveTemplate({
                           templateName,
                           baseWage,
@@ -915,6 +927,7 @@ export function LaborRatesPage() {
                     icon={<Save size={14} />}
                     loading={saveMutation.isPending}
                     disabled={
+                      !currencyOk ||
                       !canSaveTemplate({
                         templateName,
                         baseWage,
@@ -955,7 +968,7 @@ export function LaborRatesPage() {
                     saveCostItemMutation.isPending &&
                     saveCostItemMutation.variables?.variant === 'all_in'
                   }
-                  disabled={!(allInNum > 0) || saveCostItemMutation.isPending}
+                  disabled={!currencyOk || !(allInNum > 0) || saveCostItemMutation.isPending}
                   onClick={saveAllInAsCostItem}
                 >
                   {t('laborRates.save_cost_item', { defaultValue: 'Save as cost item' })}
