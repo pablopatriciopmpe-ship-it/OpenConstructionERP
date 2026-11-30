@@ -17,6 +17,7 @@ Templates cover the most common building types worldwide:
     - infrastructure - Road bridge, overpass, or elevated highway section
 """
 
+import os
 from typing import Any
 
 TemplateSection = dict[str, Any]
@@ -1274,3 +1275,33 @@ TEMPLATES: dict[str, TemplateData] = {
         ],
     },
 }
+
+
+# ── Guarda regional (Evolux Obras) ────────────────────────────────────────────
+# Os modelos internos acima têm preços em EUR (``currency`` ausente = EUR). Numa instância cujo perfil é Brasil
+# (BRL) eles NÃO são oferecidos nem aceitos: não existe conversão nem preço em BRL para eles, e tratar valores
+# estrangeiros como reais seria falso. Modelos próprios do usuário (tabela de modelos) não passam por esta guarda.
+# ``OE_ALLOW_FOREIGN_BUILTIN_TEMPLATES=1`` reabre os modelos internos (uso excepcional, ex.: demonstração).
+
+ENV_ALLOW_FOREIGN = "OE_ALLOW_FOREIGN_BUILTIN_TEMPLATES"
+BUILTIN_DEFAULT_CURRENCY = "EUR"
+
+
+def builtin_currency(tpl: TemplateData) -> str:
+    return str(tpl.get("currency") or BUILTIN_DEFAULT_CURRENCY).upper()
+
+
+def builtin_template_available(template_id: str) -> bool:
+    """True when the built-in template may be listed, read, copied or used to create a BOQ in this instance."""
+    tpl = TEMPLATES.get(template_id)
+    if tpl is None:
+        return False
+    if os.environ.get(ENV_ALLOW_FOREIGN, "").strip().lower() in {"1", "true", "yes"}:
+        return True
+    from app.core.product_defaults import currency_offered  # local import: core does not depend on boq at import time
+
+    return currency_offered(builtin_currency(tpl))
+
+
+def available_builtin_templates() -> dict[str, TemplateData]:
+    return {tid: tpl for tid, tpl in TEMPLATES.items() if builtin_template_available(tid)}

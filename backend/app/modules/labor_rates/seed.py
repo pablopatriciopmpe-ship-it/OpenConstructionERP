@@ -36,6 +36,8 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from app.core.product_defaults import currency_offered
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -218,8 +220,9 @@ async def seed_labor_rates(session: AsyncSession, owner_id: UUID) -> dict[str, i
     skipped = 0
     for row in DEFAULT_RATE_TEMPLATES:
         name = str(row["name"])
-        # Evolux Obras is a Brazilian edition: euro-priced build-ups are never seeded.
-        if str(row["currency"]).upper() == "EUR":
+        # Evolux Obras is a Brazilian edition: build-ups priced in another currency (EUR, GBP, USD, AED, EGP) are
+        # never seeded (no conversion exists; they would read as reais). OE_ALLOW_FOREIGN_CONTENT=1 re-enables them.
+        if not currency_offered(str(row["currency"])):
             skipped += 1
             continue
         if name.strip().casefold() in existing:

@@ -27,68 +27,115 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # category, label, factor (>= 1, gross = net * factor), note.
+# São EXEMPLOS INICIAIS genéricos (não são índices oficiais nem tabelas brasileiras validadas); ajuste à sua obra.
+_EXEMPLO = "Exemplo inicial, não é índice oficial: "
 DEFAULT_WASTE_FACTORS: list[dict[str, object]] = [
     {
-        "category": "concrete",
-        "label": "Concrete (over-pour + spillage)",
+        "category": "concreto",
+        "label": "Concreto (excesso de lançamento + perdas)",
         "factor": Decimal("1.03"),
-        "note": "Allowance for over-pour, spillage and surface irregularity.",
+        "note": _EXEMPLO + "folga para excesso de lançamento, perdas e irregularidade da superfície.",
     },
     {
-        "category": "rebar",
-        "label": "Reinforcement bar (laps + offcuts)",
+        "category": "vergalhão",
+        "label": "Aço de armadura (traspasses + sobras)",
         "factor": Decimal("1.10"),
-        "note": "Covers lap lengths and bar offcuts beyond the net scheduled steel.",
+        "note": _EXEMPLO + "cobre traspasses e sobras de barra além do aço líquido projetado.",
     },
     {
-        "category": "tiling",
-        "label": "Tiling (cuts + breakage)",
+        "category": "revestimento",
+        "label": "Revestimento cerâmico (cortes + quebras)",
         "factor": Decimal("1.10"),
-        "note": "Edge cuts and breakage on wall and floor tiling.",
+        "note": _EXEMPLO + "cortes de borda e quebras em revestimento de parede e piso.",
     },
     {
-        "category": "blockwork",
-        "label": "Blockwork (breakage + cuts)",
+        "category": "bloco",
+        "label": "Alvenaria de blocos (quebras + cortes)",
         "factor": Decimal("1.05"),
-        "note": "Breakage and cutting waste on masonry blockwork.",
+        "note": _EXEMPLO + "quebras e perdas de corte em alvenaria de blocos.",
     },
     {
-        "category": "brickwork",
-        "label": "Brickwork (breakage + cuts)",
+        "category": "tijolo",
+        "label": "Alvenaria de tijolos (quebras + cortes)",
         "factor": Decimal("1.05"),
-        "note": "Breakage and cutting waste on facing and common brickwork.",
+        "note": _EXEMPLO + "quebras e perdas de corte em tijolo aparente e comum.",
     },
     {
-        "category": "plaster",
-        "label": "Plaster / render (mixing + spillage)",
+        "category": "reboco",
+        "label": "Reboco / emboço (mistura + perdas)",
         "factor": Decimal("1.15"),
-        "note": "Mixing loss and spillage on wet plaster and render.",
+        "note": _EXEMPLO + "perda de mistura e desperdício em reboco e emboço.",
     },
     {
-        "category": "screed",
-        "label": "Floor screed (spillage)",
+        "category": "contrapiso",
+        "label": "Contrapiso (perdas)",
         "factor": Decimal("1.05"),
-        "note": "Spillage and level tolerance on sand-cement screed.",
+        "note": _EXEMPLO + "perdas e tolerância de nível em contrapiso de cimento e areia.",
     },
     {
-        "category": "timber",
-        "label": "Timber / carpentry (offcuts)",
+        "category": "madeira",
+        "label": "Madeira / carpintaria (sobras)",
         "factor": Decimal("1.10"),
-        "note": "Offcuts and defect cutting on structural and joinery timber.",
+        "note": _EXEMPLO + "sobras e cortes de defeito em madeira estrutural e de esquadrias.",
     },
     {
-        "category": "insulation",
-        "label": "Insulation (cuts + fitting)",
+        "category": "isolamento",
+        "label": "Isolamento (cortes + ajustes)",
         "factor": Decimal("1.07"),
-        "note": "Cutting and fitting waste on board and roll insulation.",
+        "note": _EXEMPLO + "perdas de corte e ajuste em placas e mantas de isolamento.",
     },
     {
-        "category": "structural steel",
-        "label": "Structural steel (offcuts)",
+        "category": "aço estrutural",
+        "label": "Aço estrutural (sobras)",
         "factor": Decimal("1.02"),
-        "note": "Small offcut allowance on fabricated structural steel.",
+        "note": _EXEMPLO + "pequena folga de sobras em aço estrutural fabricado.",
     },
 ]
+
+# Textos em inglês das versões anteriores do seed (categoria -> (label, note)). Servem para reconhecer linhas que
+# ainda são o padrão semeado, SEM edição do usuário, e traduzi-las; linha editada nunca casa e não é tocada.
+LEGACY_ENGLISH_DEFAULTS: dict[str, tuple[str, str]] = {
+    "concrete": ("Concrete (over-pour + spillage)", "Allowance for over-pour, spillage and surface irregularity."),
+    "rebar": ("Reinforcement bar (laps + offcuts)", "Covers lap lengths and bar offcuts beyond the net scheduled steel."),
+    "tiling": ("Tiling (cuts + breakage)", "Edge cuts and breakage on wall and floor tiling."),
+    "blockwork": ("Blockwork (breakage + cuts)", "Breakage and cutting waste on masonry blockwork."),
+    "brickwork": ("Brickwork (breakage + cuts)", "Breakage and cutting waste on facing and common brickwork."),
+    "plaster": ("Plaster / render (mixing + spillage)", "Mixing loss and spillage on wet plaster and render."),
+    "screed": ("Floor screed (spillage)", "Spillage and level tolerance on sand-cement screed."),
+    "timber": ("Timber / carpentry (offcuts)", "Offcuts and defect cutting on structural and joinery timber."),
+    "insulation": ("Insulation (cuts + fitting)", "Cutting and fitting waste on board and roll insulation."),
+    "structural steel": ("Structural steel (offcuts)", "Small offcut allowance on fabricated structural steel."),
+}
+
+
+async def localize_legacy_defaults(session: AsyncSession) -> int:
+    """Translate rows that are still the untouched English seed (category, label and note all equal).
+
+    Only text changes (category key, label, note); the factor numbers are never touched, and a row the user edited in
+    any of the three fields no longer matches and is left alone. Idempotent.
+    """
+    from sqlalchemy import select
+
+    from app.modules.waste_factors.models import WasteFactor
+    from app.modules.waste_factors.waste_math import normalize_category
+
+    by_category = {normalize_category(str(r["category"])): r for r in DEFAULT_WASTE_FACTORS}
+    changed = 0
+    rows = (await session.execute(select(WasteFactor))).scalars().all()
+    for row in rows:
+        legacy = LEGACY_ENGLISH_DEFAULTS.get(str(row.category))
+        if legacy is None or (row.label, row.note) != legacy:
+            continue
+        target = by_category.get(normalize_category(str(row.category)))
+        if target is None:
+            continue
+        row.category = str(target["category"])
+        row.label = str(target["label"])
+        row.note = str(target["note"])
+        changed += 1
+    if changed:
+        await session.flush()
+    return changed
 
 
 async def seed_waste_factors(
@@ -147,5 +194,6 @@ async def seed_waste_factors(
         inserted += 1
 
     await session.flush()
-    logger.info("Waste-factor seed: inserted=%d skipped=%d", inserted, skipped)
+    translated = await localize_legacy_defaults(session)
+    logger.info("Waste-factor seed: inserted=%d skipped=%d translated=%d", inserted, skipped, translated)
     return {"inserted": inserted, "skipped": skipped, "total_after": len(existing)}

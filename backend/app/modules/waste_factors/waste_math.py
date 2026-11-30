@@ -15,6 +15,7 @@ Quantities quantize to 4 decimal places with ``ROUND_HALF_UP``; every value is a
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
@@ -40,12 +41,45 @@ def quantize_qty(value: Decimal) -> Decimal:
     return Decimal(value).quantize(QTY_PLACES, rounding=ROUND_HALF_UP)
 
 
-def normalize_category(category: str) -> str:
-    """Canonical lookup key for a category: trimmed and case-folded.
+# Chave canônica (a mesma de sempre, em inglês, para não mudar o contrato do cálculo) e seus sinônimos. As grafias
+# em português ("concreto", "vergalhão", "aço"...) e as chaves em inglês das bibliotecas antigas resolvem para a MESMA
+# categoria, então o cálculo líquido -> bruto não muda para quem já tinha linhas ou fatores com o nome antigo.
+CATEGORY_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "concrete": ("concreto",),
+    "rebar": ("vergalhão", "vergalhao", "reinforcement bar", "reinforcement", "aço", "aco", "armadura", "ferragem"),
+    "tiling": ("revestimento", "revestimento cerâmico", "azulejo", "piso cerâmico", "cerâmica", "tile", "tiles"),
+    "blockwork": ("bloco", "blocos", "alvenaria de blocos", "alvenaria", "block"),
+    "brickwork": ("tijolo", "tijolos", "alvenaria de tijolos", "brick"),
+    "plaster": ("reboco", "emboço", "emboco", "argamassa", "render"),
+    "screed": ("contrapiso", "floor screed"),
+    "timber": ("madeira", "carpintaria", "carpentry"),
+    "insulation": ("isolamento",),
+    "structural steel": ("aço estrutural", "aco estrutural", "steel"),
+}
 
-    Keeps ``"Rebar"``, ``" rebar "`` and ``"REBAR"`` resolving to the same
-    library entry so the estimator does not have to match casing exactly.
+
+def _fold(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", " ".join(text.split()).casefold())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+_CATEGORY_LOOKUP: dict[str, str] = {}
+for _canonical, _syns in CATEGORY_SYNONYMS.items():
+    _CATEGORY_LOOKUP[_fold(_canonical)] = _canonical
+    for _syn in _syns:
+        _CATEGORY_LOOKUP.setdefault(_fold(_syn), _canonical)
+
+
+def normalize_category(category: str) -> str:
+    """Canonical lookup key for a category: trimmed, case-folded, synonyms (pt-BR / English) merged.
+
+    Keeps ``"Rebar"``, ``" rebar "``, ``"vergalhão"`` and ``"aço"`` resolving to the same library entry so the
+    estimator does not have to match language or casing exactly. Unknown categories are only trimmed and
+    case-folded (accents are kept).
     """
+    folded = _fold(category)
+    if folded in _CATEGORY_LOOKUP:
+        return _CATEGORY_LOOKUP[folded]
     return category.strip().casefold()
 
 

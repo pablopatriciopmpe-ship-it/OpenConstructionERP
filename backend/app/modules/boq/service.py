@@ -378,7 +378,7 @@ from app.modules.boq.schemas import (
     TemplateInfo,
     check_markup_sign,
 )
-from app.modules.boq.templates import TEMPLATES
+from app.modules.boq.templates import TEMPLATES, available_builtin_templates, builtin_template_available
 from app.modules.costs.repository import CostItemRepository
 from app.modules.i18n_foundation.repository import TaxConfigRepository
 from app.modules.i18n_foundation.tax_rules import TaxRateRow, TaxRuleError, active_rows
@@ -9188,7 +9188,7 @@ class BOQService:
     def list_templates(self) -> list[TemplateInfo]:
         """Return summary information for all available built-in templates."""
         result: list[TemplateInfo] = []
-        for template_id, tpl in TEMPLATES.items():
+        for template_id, tpl in available_builtin_templates().items():
             section_count = len(tpl["sections"])
             position_count = sum(len(sec["positions"]) for sec in tpl["sections"])
             avg_cost_per_m2 = sum(
@@ -9226,6 +9226,12 @@ class BOQService:
         Raises:
             HTTPException 400 if template_id is unknown.
         """
+        if data.template_id in TEMPLATES and not builtin_template_available(data.template_id):
+            # Regional guard: the built-in templates carry EUR rates; this instance does not offer them.
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Built-in templates priced in another currency are not available in this instance.",
+            )
         template = TEMPLATES.get(data.template_id)
         if template is None and owner_id is not None:
             from app.modules.boq.template_service import TemplateService
@@ -9236,7 +9242,7 @@ class BOQService:
         if template is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Unknown template: {data.template_id}. Available: {', '.join(TEMPLATES.keys())}",
+                detail=f"Unknown template: {data.template_id}. Available: {', '.join(available_builtin_templates().keys())}",
             )
 
         if data.area_m2 is None:

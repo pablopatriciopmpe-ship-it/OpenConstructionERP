@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.boq.models import BOQ, BOQTemplate
 from app.modules.boq.repository import MarkupRepository, PositionRepository
 from app.modules.boq.template_schemas import TemplateFromBOQRequest, TemplateWrite
-from app.modules.boq.templates import TEMPLATES
+from app.modules.boq.templates import TEMPLATES, builtin_template_available
 from app.modules.boq.user_templates import (
     builtin_to_detail,
     cost_per_area,
@@ -93,6 +93,12 @@ class TemplateService:
 
     async def get_detail(self, template_id: str, owner_id: str) -> dict[str, Any]:
         if template_id in TEMPLATES:
+            if not builtin_template_available(template_id):
+                # Regional guard: same refusal as creating a BOQ from it; covers reading and duplicating by ID.
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Built-in templates priced in another currency are not available in this instance.",
+                )
             return builtin_to_detail(template_id, TEMPLATES[template_id])
         row = await self.get_row(template_id, owner_id)
         if row is None:

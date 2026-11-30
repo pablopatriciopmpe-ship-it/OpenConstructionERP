@@ -19,6 +19,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from app.core.product_defaults import currency_offered
 from app.dependencies import CurrentUserId, CurrentUserPayload, RequirePermission, SessionDep
 from app.modules.costs.schemas import CostItemResponse
 from app.modules.labor_rates.models import LaborRateTemplate
@@ -80,11 +81,24 @@ async def _load_owned_template(
     template = await service.get_template(template_id)
     if template is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
+    if not currency_offered(template.currency):
+        # Regional guard: a stored template in another currency is hidden from every read/write/publish by id, so
+        # its rate can never be applied as if it were reais.
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
     if payload and payload.get("role") == "admin":
         return template
     if template.owner_id is None or str(template.owner_id) != str(user_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
     return template
+
+
+def _refuse_foreign_currency(currency: str | None) -> None:
+    """Saving or publishing a rate in a currency this edition does not offer would store an invalid price."""
+    if currency and not currency_offered(currency):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Currency {currency.upper()} is not offered in this instance; use the project currency.",
+        )
 
 
 # ── Compute ──────────────────────────────────────────────────────────────────
@@ -118,6 +132,7 @@ async def create_template(
     service: LaborRateService = Depends(_get_service),
 ) -> TemplateResponse:
     """Create a labor rate template with its on-cost components."""
+    _refuse_foreign_currency(data.currency)
     template = await service.create_template(data, owner_id=_uuid_or_none(user_id))
     created = service.to_template_response(template)
     created.warnings = service.warnings
@@ -169,6 +184,7 @@ async def update_template(
 ) -> TemplateResponse:
     """Update a template; a provided ``components`` list replaces the old one."""
     template = await _load_owned_template(service, template_id, user_id, payload)
+    _refuse_foreign_currency(data.currency)
     updated = await service.update_template(template, data)
     result = service.to_template_response(updated)
     result.warnings = service.warnings
@@ -239,6 +255,7 @@ async def publish_template(
     ``costs.create`` (the output is a cost item).
     """
     template = await _load_owned_template(service, template_id, user_id, payload)
+    _refuse_foreign_currency(data.currency)
     try:
         item = await service.publish_template_as_cost_item(
             template.id,

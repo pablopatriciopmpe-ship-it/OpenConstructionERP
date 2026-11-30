@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core import cost_scope
+from app.core.product_defaults import currency_offered
 from app.modules.labor_rates import rate_math
 from app.modules.labor_rates.models import CrewMember, LaborRateTemplate, OnCostComponent
 from app.modules.labor_rates.schemas import (
@@ -288,7 +289,9 @@ class LaborRateService:
             stmt = stmt.where(LaborRateTemplate.owner_id == owner_id)
         stmt = stmt.order_by(LaborRateTemplate.created_at.desc())
         result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+        # Regional guard: templates priced in a currency this edition does not offer stay in the database (nothing
+        # is deleted) but are not listed.
+        return [t for t in result.scalars().all() if currency_offered(t.currency)]
 
     async def update_template(self, template: LaborRateTemplate, data: TemplateUpdate) -> LaborRateTemplate:
         """Apply a partial update, optionally replacing the component list.
