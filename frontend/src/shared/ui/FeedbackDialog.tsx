@@ -3,18 +3,18 @@
 import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
-import { X, Bug, Lightbulb, MessageCircle, ExternalLink, Loader2 } from 'lucide-react';
+import { X, Bug, Lightbulb, MessageCircle, Loader2 } from 'lucide-react';
 import clsx from 'clsx';
 import { apiPost } from '@/shared/lib/api';
-import { openLink } from '@/shared/lib/desktop';
 import { useToastStore } from '@/stores/useToastStore';
+import type { FeedbackCategory } from '@/shared/lib/feedbackDialog';
 
 interface FeedbackDialogProps {
   open: boolean;
   onClose: () => void;
+  /** Category pre-selected when the dialog opens (the bug button opens it on 'bug'). */
+  initialCategory?: FeedbackCategory;
 }
-
-type FeedbackCategory = 'bug' | 'idea' | 'general';
 
 const CATEGORIES: { key: FeedbackCategory; icon: typeof Bug; labelKey: string; defaultLabel: string }[] = [
   { key: 'bug', icon: Bug, labelKey: 'feedback.category_bug', defaultLabel: 'Bug Report' },
@@ -22,10 +22,7 @@ const CATEGORIES: { key: FeedbackCategory; icon: typeof Bug; labelKey: string; d
   { key: 'general', icon: MessageCircle, labelKey: 'feedback.category_general', defaultLabel: 'General' },
 ];
 
-const GITHUB_ISSUES_URL =
-  'https://github.com/datadrivenconstruction/OpenConstructionERP/issues/new';
-
-export function FeedbackDialog({ open, onClose }: FeedbackDialogProps) {
+export function FeedbackDialog({ open, onClose, initialCategory = 'general' }: FeedbackDialogProps) {
   const { t } = useTranslation();
   const location = useLocation();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -40,13 +37,13 @@ export function FeedbackDialog({ open, onClose }: FeedbackDialogProps) {
   // Reset form when dialog opens
   useEffect(() => {
     if (open) {
-      setCategory('general');
+      setCategory(initialCategory);
       setSubject('');
       setDescription('');
       setEmail('');
       setSending(false);
     }
-  }, [open]);
+  }, [open, initialCategory]);
 
   // Close on Escape
   useEffect(() => {
@@ -100,19 +97,11 @@ export function FeedbackDialog({ open, onClose }: FeedbackDialogProps) {
     } catch {
       addToast({
         type: 'error',
-        title: t('feedback.error', { defaultValue: 'Could not send feedback. Please try again or report on GitHub.' }),
+        title: t('feedback.error', { defaultValue: 'Could not send feedback. Please try again in a moment.' }),
       });
     } finally {
       setSending(false);
     }
-  }
-
-  function openGitHub() {
-    const params = new URLSearchParams({
-      title: subject.trim() ? `[${category}] ${subject.trim()}` : '',
-      body: description.trim() || '',
-    });
-    openLink(`${GITHUB_ISSUES_URL}?${params}`);
   }
 
   if (!open) return null;
@@ -241,15 +230,7 @@ export function FeedbackDialog({ open, onClose }: FeedbackDialogProps) {
           </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-between pt-1">
-            <button
-              type="button"
-              onClick={openGitHub}
-              className="flex items-center gap-1 text-xs text-content-tertiary hover:text-content-secondary transition-colors"
-            >
-              {t('feedback.github_link', { defaultValue: 'Or report on GitHub' })}
-              <ExternalLink size={11} />
-            </button>
+          <div className="flex items-center justify-end pt-1">
             <button
               type="submit"
               disabled={sending || !subject.trim() || !description.trim()}

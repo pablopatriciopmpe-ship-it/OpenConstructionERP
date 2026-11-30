@@ -32097,7 +32097,7 @@ const resource = {
     "feedback.description": "Descrição",
     "feedback.description_placeholder": "Conte-nos o que aconteceu ou o que você gostaria de ver...",
     "feedback.email": "Email (opcional)",
-    "feedback.error": "Não foi possível enviar feedback. Tente novamente ou relate no GitHub.",
+    "feedback.error": "Não foi possível enviar o feedback. Tente novamente em instantes.",
     "feedback.github_link": "Ou relate no GitHub",
     "feedback.page_context": "Página: {{page}}",
     "feedback.subject": "Assunto",

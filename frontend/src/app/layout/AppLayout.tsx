@@ -11,6 +11,7 @@ import { MenuBottomNav } from './MenuBottomNav';
 import { Header, resolvePageTitleKey } from './Header';
 import { DesktopToolbar } from './DesktopToolbar';
 import { FeedbackDialog } from '@/shared/ui';
+import { OPEN_FEEDBACK_EVENT, type FeedbackCategory } from '@/shared/lib/feedbackDialog';
 import { FloatingQueuePanel } from './FloatingQueuePanel';
 import { GlobalProgress } from '@/shared/ui/GlobalProgress';
 import { GlobalUploadIndicator } from '@/shared/ui/GlobalUploadIndicator';
@@ -43,10 +44,30 @@ interface AppLayoutProps {
 export function AppLayout({ title, children }: AppLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackCategory, setFeedbackCategory] = useState<FeedbackCategory>('general');
   const isRTL = useIsRTL();
   const location = useLocation();
   const backdropVariant = backdropVariantForPath(location.pathname);
   const { t, i18n } = useTranslation();
+
+  // O botão "Enviar feedback" do cabeçalho (e o aviso "Relatar um problema") abrem este diálogo interno.
+  useEffect(() => {
+    const open = (e: Event) => {
+      const detail = (e as CustomEvent<FeedbackCategory>).detail;
+      setFeedbackCategory(detail === 'bug' || detail === 'idea' ? detail : 'general');
+      setFeedbackOpen(true);
+    };
+    const openBug = () => {
+      setFeedbackCategory('bug');
+      setFeedbackOpen(true);
+    };
+    window.addEventListener(OPEN_FEEDBACK_EVENT, open);
+    window.addEventListener('oe:open-bug-report', openBug);
+    return () => {
+      window.removeEventListener(OPEN_FEEDBACK_EVENT, open);
+      window.removeEventListener('oe:open-bug-report', openBug);
+    };
+  }, []);
 
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
   const openSidebar = useCallback(() => setSidebarOpen(true), []);
@@ -182,7 +203,7 @@ export function AppLayout({ title, children }: AppLayoutProps) {
         <MenuBottomNav onMore={openSidebar} />
       </div>
 
-      <FeedbackDialog open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+      <FeedbackDialog open={feedbackOpen} onClose={() => setFeedbackOpen(false)} initialCategory={feedbackCategory} />
 
       {/* Floating queue panel — shows background task progress */}
       <FloatingQueuePanel />

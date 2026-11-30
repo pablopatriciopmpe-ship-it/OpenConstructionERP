@@ -4386,6 +4386,52 @@ def create_app() -> FastAPI:
 
         return {"status": "received"}
 
+    @app.get("/api/v1/feedback", tags=["System"])
+    async def list_feedback(
+        payload: dict[str, Any] = Depends(get_current_user_payload),
+        limit: int = 50,
+        offset: int = 0,
+        category: str | None = None,
+    ) -> dict[str, Any]:
+        """Read the stored feedback (admin only), newest first.
+
+        Evolux pilot: customers send feedback through the in-app dialog; this is how the team reads it. Returns
+        ``{"total", "items": [...]}``; an empty list when nothing has been submitted yet (the table is created by
+        the first submission).
+        """
+        from sqlalchemy import text
+
+        from app.database import engine
+
+        if str(payload.get("role", "")).lower() != "admin":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required.")
+        limit = max(1, min(int(limit), 200))
+        offset = max(0, int(offset))
+        where = "WHERE category = :category" if category else ""
+        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        if category:
+            params["category"] = category[:20]
+        async with engine.begin() as conn:
+            exists = (await conn.execute(text("SELECT to_regclass('public.oe_feedback') IS NOT NULL"))).scalar()
+            if not exists:
+                return {"total": 0, "items": []}
+            total = (await conn.execute(text(f"SELECT count(*) FROM oe_feedback {where}"), params)).scalar() or 0  # noqa: S608
+            rows = (
+                await conn.execute(
+                    text(  # noqa: S608 - `where` is a fixed fragment, values are bound
+                        f"SELECT id, category, subject, description, email, page_path, created_at "
+                        f"FROM oe_feedback {where} ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset"
+                    ),
+                    params,
+                )
+            ).mappings().all()
+        return {
+            "total": int(total),
+            "items": [
+                {**dict(r), "created_at": r["created_at"].isoformat() if r["created_at"] else None} for r in rows
+            ],
+        }
+
     # ── Lifecycle ───────────────────────────────────────────────────────
     def _section(title: str) -> None:
         """Log a visual section header during startup.

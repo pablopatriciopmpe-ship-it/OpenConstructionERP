@@ -27,6 +27,7 @@ import { ProjectFacetSelects } from '@/shared/ui/ProjectFacetSelects';
 import { projectColor } from '@/shared/lib/projectColor';
 import { useActiveProjectColor } from '@/shared/hooks/useActiveProjectColor';
 import { copyToClipboard } from '@/shared/lib/browser';
+import { openFeedbackDialog } from '@/shared/lib/feedbackDialog';
 import { apiGet, triggerDownload } from '@/shared/lib/api';
 import {
   exportErrorReport,
@@ -1135,20 +1136,10 @@ function HelpMenu() {
     return () => document.removeEventListener('keydown', handler);
   }, [open]);
 
-  // Open the contact form pre-tagged as "Send Feedback". Mirrors the
-  // pre-consolidation amber-Feedback button (which used to live in the
-  // header). Downloads the in-session error log if there are any
-  // errors so the user can attach it.
+  // Evolux: o feedback fica na própria plataforma (formulário interno -> /api/v1/feedback), nunca no fornecedor.
   const handleFeedback = () => {
     setOpen(false);
-    if (getErrorCount() > 0) {
-      triggerDownload(exportErrorReport(), errorLogFilename());
-    }
-    const params = new URLSearchParams({
-      feedback: 'true',
-      app_version: APP_VERSION,
-    });
-    openLink(`https://openconstructionerp.com/contact.html?${params}`);
+    openFeedbackDialog('general');
   };
 
   return (
@@ -1282,15 +1273,6 @@ function HelpMenu() {
               the web form, an email channel and a log download. Keeping those
               flows out of here leaves Help for docs and general feedback and
               gives bug reporting a single, obvious home. */}
-          <a
-            role="menuitem"
-            href="mailto:info@datadrivenconstruction.io?subject=OpenConstructionERP%20Issue%20Report"
-            onClick={() => setOpen(false)}
-            className="flex w-full items-center gap-2 px-3 py-2 text-sm text-content-primary hover:bg-surface-secondary transition-colors"
-          >
-            <Mail size={14} className="text-content-tertiary shrink-0" />
-            <span>{t('header.email_issues', { defaultValue: 'Email the team' })}</span>
-          </a>
         </div>
       )}
     </div>
