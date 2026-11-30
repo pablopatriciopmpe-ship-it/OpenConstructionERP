@@ -520,7 +520,12 @@ def _build_settings_response(settings: AISettings) -> AISettingsResponse:
     )
     has_cloud_key = any(_usable(getattr(settings, attr, None)) for attr in _CLOUD_KEY_ATTRS)
     has_local_provider = bool(ollama_url) or bool(vllm_url)
-    ai_ready = has_cloud_key or has_local_provider
+    # Workspace key: a server-wide Anthropic key (read from a key file at runtime) serves every account that has no
+    # key of its own. The flags below only say "usable"; the key itself never leaves the server.
+    from app.modules.ai.ai_client import server_key_available
+
+    workspace_provider = "anthropic" if not has_cloud_key and server_key_available("anthropic") else None
+    ai_ready = has_cloud_key or has_local_provider or workspace_provider is not None
 
     # Issue #499: per-endpoint tool calling and per-provider timeouts, read
     # back in the shape the settings page edits, plus the defaults it shows.
@@ -549,7 +554,8 @@ def _build_settings_response(settings: AISettings) -> AISettingsResponse:
     return AISettingsResponse(
         id=settings.id,
         user_id=settings.user_id,
-        anthropic_api_key_set=_usable(settings.anthropic_api_key),
+        anthropic_api_key_set=_usable(settings.anthropic_api_key) or workspace_provider == "anthropic",
+        workspace_ai_provider=workspace_provider,
         openai_api_key_set=_usable(settings.openai_api_key),
         gemini_api_key_set=_usable(settings.gemini_api_key),
         kimi_api_key_set=_usable(getattr(settings, "kimi_api_key", None)),

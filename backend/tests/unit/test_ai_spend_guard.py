@@ -208,3 +208,73 @@ def test_call_ai_goes_through_the_guard_end_to_end(guard, monkeypatch):
     with pytest.raises(ValueError, match="spend cap reached"):  # routers already forward ValueError text
         asyncio.run(call_ai("anthropic", "sk-test", "system", "prompt", max_tokens=400))
     assert len(seen) == 1  # the refused call never reached the transport
+
+
+# ── workspace key file + per-user share (client rollout) ─────────────────────
+
+
+def test_key_file_is_read_at_runtime_and_refused_when_unsafe(tmp_path, monkeypatch):
+    from app.modules.ai import ai_client as ac
+
+    f = tmp_path / "k"
+    f.write_text("sk-ant-test-0123456789\n")
+    f.chmod(0o600)
+    monkeypatch.setenv("OE_ANTHROPIC_API_KEY_FILE", str(f))
+    for name in ("ANTHROPIC_API_KEY",):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))  # no ~/.openestimate/config.json
+    assert ac._key_from_env_and_config("anthropic") == ("anthropic", "sk-ant-test-0123456789")
+    assert ac.server_key_available("anthropic") is True
+    f.write_text("sk-ant-rotated-9999999999")  # rotation is picked up without restart
+    assert ac._key_from_env_and_config("anthropic")[1] == "sk-ant-rotated-9999999999"
+    f.chmod(0o640)  # readable by group -> refused
+    assert ac._key_from_env_and_config("anthropic") is None
+    f.chmod(0o600)
+    f.write_text("two words")  # malformed
+    assert ac._key_from_env_and_config("anthropic") is None
+    f.write_text("")  # empty
+    assert ac._key_from_env_and_config("anthropic") is None
+    monkeypatch.setenv("OE_ANTHROPIC_API_KEY_FILE", str(tmp_path / "missing"))
+    assert ac.server_key_available("anthropic") is False
+
+
+def test_workspace_key_makes_settings_ready_without_exposing_it(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.modules.ai.ai_client import resolve_provider_key_model
+
+    f = tmp_path / "k"
+    f.write_text("sk-ant-test-0123456789")
+    f.chmod(0o600)
+    monkeypatch.setenv("OE_ANTHROPIC_API_KEY_FILE", str(f))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    user_without_key = SimpleNamespace(preferred_model="claude-sonnet", metadata_={}, user_id="u-1")
+    provider, key, model = resolve_provider_key_model(user_without_key)
+    assert (provider, model) == ("anthropic", "claude-sonnet") and key.startswith("sk-ant-")
+
+
+def test_per_user_share_stops_one_account_from_draining_the_pilot(guard, monkeypatch):
+    monkeypatch.setenv(sg.ENV_CAP, "4.99")
+    monkeypatch.setenv(sg.ENV_USER_CAP, "0.05")  # ~2 calls of ~US$0.0303 real / 0.0316 worst case
+    sent = []
+
+    def handler(request):
+        sent.append(1)
+        return _ok(100, 2000)(request)
+
+    async def run(user):
+        sg.bind_user(user)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            try:
+                await c.post(ANTHROPIC, json=_body(max_tokens=2000))
+                return "ok"
+            except sg.AISpendCapExceeded as exc:
+                return str(exc)
+
+    a = [asyncio.run(run("user-a")) for _ in range(4)]
+    b = asyncio.run(run("user-b"))
+    assert a.count("ok") == 1 and all("allowance" in x for x in a[1:])  # 2nd would pass 0.05 with its worst case
+    assert b == "ok"  # another account is unaffected
+    snap = sg.snapshot()
+    assert snap["user_cap_usd"] == "0.05" and {u["user"] for u in snap["per_user"]} == {"user-a", "user-b"}
+    assert "@" not in json.dumps(snap)

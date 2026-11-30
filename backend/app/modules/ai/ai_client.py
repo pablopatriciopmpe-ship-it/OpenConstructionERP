@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import stat
 import time
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
@@ -1397,6 +1398,42 @@ _ENV_KEY_NAMES: list[tuple[str, list[str]]] = [
 ]
 
 
+def _key_from_file(provider: str) -> str | None:
+    """Server-wide key read from a file at call time (``OE_<PROVIDER>_API_KEY_FILE``).
+
+    Lets an operator provide ONE workspace key without copying the secret into
+    ``.env``, the database or the UI: the variable only holds a PATH. Refused
+    (returns None, logs only the reason, never the content) when the file is
+    missing, not a regular file, owned by someone else, readable by group/other,
+    larger than 512 bytes, or its content contains whitespace.
+    """
+    path = os.environ.get(f"OE_{provider.upper()}_API_KEY_FILE", "").strip()
+    if not path:
+        return None
+    try:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 512 or st.st_size == 0:
+            logger.warning("AI key file for %s ignored: not a small regular file", provider)
+            return None
+        if st.st_mode & 0o077 or st.st_uid != os.getuid():
+            logger.warning("AI key file for %s ignored: must be owned by this user and mode 600", provider)
+            return None
+        with open(path, encoding="utf-8") as fh:
+            value = fh.read().strip()
+    except OSError:
+        logger.warning("AI key file for %s unreadable", provider)
+        return None
+    if not value or re.search(r"\s", value):
+        logger.warning("AI key file for %s ignored: empty or malformed", provider)
+        return None
+    return value
+
+
+def server_key_available(provider: str) -> bool:
+    """True when a server-wide key (env var, key file or CLI config) can serve ``provider``."""
+    return _key_from_env_and_config(provider) is not None
+
+
 def _key_from_env_and_config(provider: str | None) -> tuple[str, str] | None:
     """Find an AI key in env vars / ``~/.openestimate/config.json``.
 
@@ -1427,6 +1464,14 @@ def _key_from_env_and_config(provider: str | None) -> tuple[str, str] | None:
             val = os.environ.get(env_name)
             if val and val.strip():
                 return prov, val.strip()
+
+    # 1b. Key file named by OE_<PROVIDER>_API_KEY_FILE (read at call time; the secret never enters .env).
+    for prov, _env_names in _ENV_KEY_NAMES:
+        if prov not in wanted:
+            continue
+        from_file = _key_from_file(prov)
+        if from_file:
+            return prov, from_file
 
     # 2. CLI config file (~/.openestimate/config.json). Map the flat
     #    ``<provider>_api_key`` entries back to a provider id.
@@ -1481,6 +1526,10 @@ def resolve_provider_and_key(
     _USER_AI_TIMEOUT.set(None)
     provider, api_key = _resolve_provider_and_key(settings, preferred_model)
     _USER_AI_TIMEOUT.set(_saved_timeouts(meta).get(provider))
+    # Bind WHO is spending, so the spend guard can enforce a per-user share of the global cap.
+    from app.core.ai.spend_guard import bind_user
+
+    bind_user(getattr(settings, "user_id", None))
     return provider, api_key
 
 

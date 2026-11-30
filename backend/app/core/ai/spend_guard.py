@@ -40,6 +40,7 @@ import tempfile
 import time
 import uuid
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -51,6 +52,8 @@ logger = logging.getLogger(__name__)
 
 ENV_CAP = "OE_AI_SPEND_CAP_USD"
 ENV_LEDGER = "OE_AI_SPEND_LEDGER"
+#: Optional per-user share of the global cap (US$), so one account cannot drain the pilot budget.
+ENV_USER_CAP = "OE_AI_SPEND_USER_CAP_USD"
 
 #: Hosts whose requests cost money. Matched by exact host or as a parent domain.
 PAID_HOSTS: tuple[str, ...] = (
@@ -102,6 +105,26 @@ DEFAULT_MAX_OUT = 8192
 SAFETY_MARGIN = Decimal("1.05")
 STALE_RESERVATION_S = 20 * 60
 RECENT_KEEP = 100
+
+
+#: Who is spending in the current request (set by ``resolve_provider_and_key``); "-" when unknown.
+_CURRENT_USER: ContextVar[str] = ContextVar("oe_ai_spend_user", default="-")
+
+
+def bind_user(user_id: Any) -> None:
+    """Remember which account the next paid calls of this request belong to."""
+    _CURRENT_USER.set(str(user_id) if user_id else "-")
+
+
+def configured_user_cap() -> Decimal | None:
+    raw = os.environ.get(ENV_USER_CAP)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        cap = Decimal(raw.strip())
+    except InvalidOperation:
+        return Decimal("0")  # invalid -> fail closed
+    return cap if cap > 0 else Decimal("0")
 
 
 class AISpendCapExceeded(ValueError):
@@ -250,7 +273,7 @@ def actual_cost(model: str, response: httpx.Response) -> tuple[Decimal, int, int
 
 
 def _empty() -> dict[str, Any]:
-    return {"spent_usd": "0", "reservations": {}, "calls": 0, "blocked": 0, "recent": []}
+    return {"spent_usd": "0", "reservations": {}, "calls": 0, "blocked": 0, "recent": [], "users": {}}
 
 
 @contextmanager
@@ -272,6 +295,8 @@ def _locked_ledger():
         for rid, res in list(data["reservations"].items()):
             if now - float(res.get("ts", 0)) > STALE_RESERVATION_S:
                 data["spent_usd"] = str(Decimal(data["spent_usd"]) + Decimal(res["usd"]))
+                u = res.get("user", "-")
+                data["users"][u] = str(Decimal(data["users"].get(u, "0")) + Decimal(res["usd"]))
                 del data["reservations"][rid]
         yield data
         tmp = path.with_suffix(".tmp")
@@ -281,8 +306,11 @@ def _locked_ledger():
         os.close(lock_fd)  # releases the flock
 
 
-def _reserved(data: dict[str, Any]) -> Decimal:
-    return sum((Decimal(r["usd"]) for r in data["reservations"].values()), Decimal("0"))
+def _reserved(data: dict[str, Any], user: str | None = None) -> Decimal:
+    return sum(
+        (Decimal(r["usd"]) for r in data["reservations"].values() if user is None or r.get("user", "-") == user),
+        Decimal("0"),
+    )
 
 
 def reserve(est: Estimate) -> str:
@@ -292,15 +320,28 @@ def reserve(est: Estimate) -> str:
     try:
         with _locked_ledger() as data:
             spent, reserved = Decimal(data["spent_usd"]), _reserved(data)
+            user = _CURRENT_USER.get()
+            user_cap = configured_user_cap()
+            user_used = Decimal(data["users"].get(user, "0")) + _reserved(data, user)
             if spent + reserved + est.worst_usd > cap:
                 data["blocked"] += 1
                 refusal = AISpendCapExceeded(
                     f"AI spend cap reached (US$ {spent + reserved:.4f} used or reserved of US$ {cap:.2f}); "
                     "this call was not sent."
                 )
+            elif user_cap is not None and user_used + est.worst_usd > user_cap:
+                data["blocked"] += 1
+                refusal = AISpendCapExceeded(
+                    f"Your AI allowance for the pilot is used up (US$ {user_cap:.2f} per account); this call was not sent."
+                )
             else:
                 rid = uuid.uuid4().hex
-                data["reservations"][rid] = {"usd": str(est.worst_usd), "ts": time.time(), "model": est.model}
+                data["reservations"][rid] = {
+                    "usd": str(est.worst_usd),
+                    "ts": time.time(),
+                    "model": est.model,
+                    "user": user,
+                }
                 refusal = None
     except AISpendCapExceeded:
         raise
@@ -312,21 +353,24 @@ def reserve(est: Estimate) -> str:
     return rid
 
 
-def settle(rid: str, est: Estimate, *, charge: Decimal | None, t_in: int = 0, t_out: int = 0, note: str = "") -> None:
+def settle(rid: str, est: Estimate, *, charge: Decimal | None, t_in: int = 0, t_out: int = 0, note: str = "") -> None:  # noqa: PLR0913
     """Replace the reservation by the real cost (``charge``); ``None`` = release (not billed)."""
     if not rid:
         return
     try:
         with _locked_ledger() as data:
-            data["reservations"].pop(rid, None)
+            reservation = data["reservations"].pop(rid, None) or {}
             if charge is not None:
+                user = reservation.get("user", "-")
                 data["spent_usd"] = str(Decimal(data["spent_usd"]) + charge)
+                data["users"][user] = str(Decimal(data["users"].get(user, "0")) + charge)
                 data["calls"] += 1
                 data["recent"].append(
                     {
                         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         "host": est.provider_host,
                         "model": est.model,
+                        "user": user[:8],
                         "tokens_in": t_in,
                         "tokens_out": t_out,
                         "usd": f"{charge:.6f}",
@@ -353,6 +397,12 @@ def snapshot() -> dict[str, Any]:
             "remaining_usd": f"{max(cap - spent - reserved, Decimal('0')):.6f}",
             "calls": data["calls"],
             "blocked": data["blocked"],
+            "user_cap_usd": None if configured_user_cap() is None else f"{configured_user_cap():.2f}",
+            # Short id prefix only (no emails/names); top spenders first.
+            "per_user": [
+                {"user": u[:8], "spent_usd": f"{Decimal(v):.6f}"}
+                for u, v in sorted(data["users"].items(), key=lambda kv: Decimal(kv[1]), reverse=True)[:20]
+            ],
             "recent": data["recent"][-20:],
         }
 

@@ -157,6 +157,8 @@ class AISettingsResponse(BaseModel):
     id: UUID
     user_id: UUID
     anthropic_api_key_set: bool = False
+    #: Set to "anthropic" when the AI is served by the workspace's own key (no key of the user's own is needed).
+    workspace_ai_provider: str | None = None
     openai_api_key_set: bool = False
     gemini_api_key_set: bool = False
     kimi_api_key_set: bool = False
