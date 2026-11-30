@@ -295,6 +295,7 @@ export function TemplatesPage() {
         </Button>
       </div>
 
+      {templates.length > 0 && (
       <DismissibleInfo
         storageKey="templates"
         title={t('boq_templates.intro_title', { defaultValue: 'Skip the blank-page start on an Orçamento' })}
@@ -308,6 +309,22 @@ export function TemplatesPage() {
             'Pick a building type, set the floor area and generate a complete structured Planilha orçamentária with sections, positions and benchmark rates per square metre. The result opens in the Planilha orçamentária editor on your chosen project, ready to refine.',
         })}
       </DismissibleInfo>
+      )}
+
+      {/* Evolux: os modelos internos têm preços em outra moeda e não são oferecidos nesta edição (BRL). */}
+      {!templatesPending && !templatesFailed && templates.length === 0 && (
+        <div className="rounded-xl border border-border-light bg-surface-secondary px-4 py-3 text-sm" data-testid="templates-empty">
+          <p className="font-medium text-content-primary">
+            {t('boq_templates.empty_title', { defaultValue: 'Nenhum modelo disponível ainda' })}
+          </p>
+          <p className="mt-1 text-content-secondary">
+            {t('boq_templates.empty_body', {
+              defaultValue:
+                'Os modelos internos usam preços em outra moeda e não são oferecidos nesta edição em reais. Use “A partir de um orçamento existente” para criar o seu próprio modelo em BRL.',
+            })}
+          </p>
+        </div>
+      )}
 
       {/* The list used to be seeded with the built-in templates, so a failed
           fetch was indistinguishable from a working one. Say which of the two
