@@ -278,3 +278,34 @@ def test_per_user_share_stops_one_account_from_draining_the_pilot(guard, monkeyp
     snap = sg.snapshot()
     assert snap["user_cap_usd"] == "0.05" and {u["user"] for u in snap["per_user"]} == {"user-a", "user-b"}
     assert "@" not in json.dumps(snap)
+
+
+def test_workspace_key_forces_sonnet_even_if_the_account_prefers_opus(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.modules.ai.ai_client import resolve_provider_key_model
+
+    f = tmp_path / "k"
+    f.write_text("sk-ant-test-0123456789")
+    f.chmod(0o600)
+    monkeypatch.setenv("OE_ANTHROPIC_API_KEY_FILE", str(f))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    greedy = SimpleNamespace(
+        preferred_model="claude-opus", metadata_={"model_overrides": {"anthropic": "claude-opus-4-8"}}, user_id="u-9"
+    )
+    assert resolve_provider_key_model(greedy)[2] == "claude-sonnet"
+    assert resolve_provider_key_model(greedy, "claude-opus")[2] == "claude-sonnet"
+
+
+def test_key_file_symlink_is_refused(tmp_path, monkeypatch):
+    from app.modules.ai import ai_client as ac
+
+    real = tmp_path / "real"
+    real.write_text("sk-ant-test-0123456789")
+    real.chmod(0o600)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    monkeypatch.setenv("OE_ANTHROPIC_API_KEY_FILE", str(link))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert ac._key_from_file("anthropic") is None

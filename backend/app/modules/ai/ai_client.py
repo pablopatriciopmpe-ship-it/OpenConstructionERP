@@ -1411,16 +1411,20 @@ def _key_from_file(provider: str) -> str | None:
     if not path:
         return None
     try:
-        st = os.stat(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > 512 or st.st_size == 0:
-            logger.warning("AI key file for %s ignored: not a small regular file", provider)
-            return None
-        if st.st_mode & 0o077 or st.st_uid != os.getuid():
-            logger.warning("AI key file for %s ignored: must be owned by this user and mode 600", provider)
-            return None
-        with open(path, encoding="utf-8") as fh:
-            value = fh.read().strip()
-    except OSError:
+        # O_NOFOLLOW + fstat on the opened descriptor: no symlink swap between the checks and the read (TOCTOU).
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 512 or st.st_size == 0:
+                logger.warning("AI key file for %s ignored: not a small regular file", provider)
+                return None
+            if st.st_mode & 0o077 or st.st_uid != os.getuid():
+                logger.warning("AI key file for %s ignored: must be owned by this user and mode 600", provider)
+                return None
+            value = os.read(fd, 513).decode("utf-8").strip()
+        finally:
+            os.close(fd)
+    except (OSError, UnicodeDecodeError):
         logger.warning("AI key file for %s unreadable", provider)
         return None
     if not value or re.search(r"\s", value):
@@ -1667,6 +1671,18 @@ def _resolve_provider_and_key(settings: Any, preferred_model: str | None) -> tup
     raise ValueError(msg)
 
 
+def _user_has_own_key(settings: Any, provider: str) -> bool:
+    """True when the account saved its own usable key (or self-hosted endpoint) for ``provider``."""
+    if provider in SELF_HOSTED_PROVIDERS:
+        return True
+    if not settings:
+        return False
+    from app.core.crypto import decrypt_secret
+
+    raw = getattr(settings, f"{provider}_api_key", None)
+    return bool(raw) and bool(decrypt_secret(raw))
+
+
 def resolve_provider_key_model(
     settings: Any,
     preferred_model: str | None = None,
@@ -1686,6 +1702,10 @@ def resolve_provider_key_model(
     to the current API id via :func:`resolve_anthropic_model`.
     """
     provider, api_key = resolve_provider_and_key(settings, preferred_model)
+    # A call served by the WORKSPACE key (the user has none of their own for this provider) always runs on the
+    # default model: the pilot budget is sized for Sonnet, so neither preferred_model nor an override may pick Opus.
+    if provider != "self_hosted" and not _user_has_own_key(settings, provider):
+        return provider, api_key, default_model_for(provider) if provider != "anthropic" else "claude-sonnet"
     model = _model_override_for(settings, provider)
     if model is None and provider == "anthropic":
         # No free-text override: honour the UI dropdown choice (alias). Any
